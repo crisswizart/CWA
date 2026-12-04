@@ -928,7 +928,7 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
             openRadius: 26
         },
 
-        // MÓVIL (Botón centrado arriba + pantalla casi completa con margen al abrirse)
+        // MÓVIL (Botón centrado arriba + pantalla casi completa con margen real al abrirse)
         mobile: {
             buttonSize: 42,
             margin: 20,
@@ -944,13 +944,32 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
     const liquidMenuLinks = document.querySelectorAll(".liquid-menu-items a");
 
     if (menuLensCanvas && liquidMenuBox && liquidMenuTrigger) {
-        const isMobileMenu = () => window.innerWidth <= 768;
+        // Calcula las medidas reales del área visible (descontando barras superior/inferior en Samsung)
+        const getViewportMetrics = () => {
+            const rect = menuLensCanvas.getBoundingClientRect();
+            const vv = window.visualViewport;
+            const width = Math.round(rect.width || (vv ? vv.width : document.documentElement.clientWidth) || window.innerWidth);
+            const cssHeight = rect.height || window.innerHeight;
+            const vvHeight = vv ? vv.height : Infinity;
+            const clientHeight = document.documentElement.clientHeight || Infinity;
+            const visibleHeight = Math.round(Math.min(cssHeight, vvHeight, clientHeight));
+
+            return {
+                width,
+                visibleHeight,
+                canvasWidth: Math.round(rect.width || width),
+                canvasHeight: Math.round(rect.height || visibleHeight)
+            };
+        };
+
+        const isMobileMenu = () => getViewportMetrics().width <= 768;
 
         // Posición cerrada: centrada arriba tanto en escritorio como en móvil
         const getClosedMetrics = () => {
+            const { width: vpWidth } = getViewportMetrics();
             const cfg = isMobileMenu() ? MENU_CONFIG.mobile : MENU_CONFIG.desktop;
             return {
-                right: (window.innerWidth - cfg.buttonSize) / 2,
+                right: (vpWidth - cfg.buttonSize) / 2,
                 top: cfg.margin,
                 width: cfg.buttonSize,
                 height: cfg.buttonSize,
@@ -959,23 +978,24 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
             };
         };
 
-        // Posición abierta: rectángulo compacto en escritorio / pantalla con margen en móvil
+        // Posición abierta: rectángulo compacto en escritorio / área visible exacta con margen en móvil
         const getOpenMetrics = () => {
+            const { width: vpWidth, visibleHeight } = getViewportMetrics();
             if (isMobileMenu()) {
                 const { margin, openRadius } = MENU_CONFIG.mobile;
                 return {
                     right: margin,
                     top: margin,
-                    width: window.innerWidth - margin * 2,
-                    height: window.innerHeight - margin * 2,
+                    width: vpWidth - margin * 2,
+                    height: visibleHeight - margin * 2,
                     radius: openRadius,
                     openProgress: 1
                 };
             }
             const { margin, openWidthRatio, openHeight, openRadius } = MENU_CONFIG.desktop;
-            const width = Math.max(225, Math.round(window.innerWidth * openWidthRatio));
+            const width = Math.max(225, Math.round(vpWidth * openWidthRatio));
             return {
-                right: (window.innerWidth - width) / 2,
+                right: (vpWidth - width) / 2,
                 top: margin,
                 width,
                 height: openHeight,
@@ -1174,12 +1194,15 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
             });
         });
 
-        // Motor WebGL del menú Liquid Glass
+        // Motor WebGL del menú Liquid Glass (proporción 1:1 con el CSS del canvas)
         const mGl = menuLensCanvas.getContext("webgl", { alpha: true, premultipliedAlpha: false });
         if (mGl) {
             const setMenuCanvasSize = () => {
-                menuLensCanvas.width = window.innerWidth;
-                menuLensCanvas.height = window.innerHeight;
+                const { canvasWidth, canvasHeight } = getViewportMetrics();
+                if (canvasWidth > 0 && canvasHeight > 0) {
+                    menuLensCanvas.width = canvasWidth;
+                    menuLensCanvas.height = canvasHeight;
+                }
 
                 const btnSize = isMobileMenu() ? MENU_CONFIG.mobile.buttonSize : MENU_CONFIG.desktop.buttonSize;
                 liquidMenuTrigger.style.width = `${btnSize}px`;
@@ -1261,6 +1284,15 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
             const renderMenuLens = () => {
                 const now = (performance.now() - menuStartTime) / 1000;
 
+                // Mantiene el tamaño interno del canvas idéntico a su tamaño CSS en todo momento
+                const rect = menuLensCanvas.getBoundingClientRect();
+                const targetW = Math.round(rect.width);
+                const targetH = Math.round(rect.height);
+                if (targetW > 0 && targetH > 0 && (menuLensCanvas.width !== targetW || menuLensCanvas.height !== targetH)) {
+                    menuLensCanvas.width = targetW;
+                    menuLensCanvas.height = targetH;
+                }
+
                 mGl.viewport(0, 0, menuLensCanvas.width, menuLensCanvas.height);
                 mGl.clearColor(0.0, 0.0, 0.0, 0.0);
                 mGl.clear(mGl.COLOR_BUFFER_BIT);
@@ -1294,6 +1326,12 @@ Creo en la precisión técnica y en la intención detrás de cada píxel. Ya sea
             };
 
             window.addEventListener("resize", setMenuCanvasSize);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener("resize", setMenuCanvasSize);
+            }
+            if ("ResizeObserver" in window) {
+                new ResizeObserver(setMenuCanvasSize).observe(menuLensCanvas);
+            }
             renderMenuLens();
         }
     }
